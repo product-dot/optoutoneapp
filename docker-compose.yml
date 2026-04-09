@@ -1,0 +1,38 @@
+# MongoDB + Redis + SpiderFoot for local PI SaaS development.
+#
+# SpiderFoot: the upstream project publishes a Dockerfile but not always a public image.
+# This file uses a community image for convenience; you can replace `image:` with a local
+# build from https://github.com/smicallef/spiderfoot if you prefer.
+#
+# Start: docker compose up -d
+# API expects: mongodb://localhost:27017, redis://localhost:6379/0, SpiderFoot at http://localhost:5001
+
+services:
+  mongo:
+    image: mongo:7
+    container_name: pi_saas_mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - pi_saas_mongo_data:/data/db
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: pi_saas_redis
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+
+  spiderfoot:
+    image: joshuapfritz/spiderfoot:v4.0
+    container_name: pi_saas_spiderfoot
+    ports:
+      - "5001:5001"
+    volumes:
+      - pi_saas_spiderfoot_data:/var/lib/spiderfoot
+    restart: unless-stopped
+
+volumes:
+  pi_saas_mongo_data:
+  pi_saas_spiderfoot_data:

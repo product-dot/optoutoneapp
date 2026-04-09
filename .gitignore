@@ -1,0 +1,23 @@
+# Local secrets — never commit
+backend/.env
+**/.env
+!**/.env.example
+dashboard/.env.local
+
+# Python
+backend/.venv/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node / Next.js
+dashboard/node_modules/
+dashboard/.next/
+dashboard/out/
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+dump.rdb
