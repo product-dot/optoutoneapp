@@ -12,10 +12,15 @@ class KeywordType(str, Enum):
     email = "email"
     phone = "phone"
     username = "username"
+    address = "address"
 
 
 class ScanCreateRequest(BaseModel):
-    keyword: str = Field(..., min_length=1, description="Primary search term (name, email, phone, or username)")
+    keyword: str = Field(
+        ...,
+        min_length=1,
+        description="Primary search term (name, email, phone, username, or street address)",
+    )
     keyword_type: KeywordType = Field(..., description="How SpiderFoot should interpret the target")
     location: str | None = Field(None, description="City/region for context queries")
     user_id: str | None = Field(None, description="Existing user id; a new one is created if omitted")
@@ -37,9 +42,13 @@ class ScanStatusResponse(BaseModel):
     message: str | None = None
     spiderfoot_scan_id: str | None = None
     spiderfoot_target: str | None = None
+    # Snapshot from API at queue time — SERP-only runs even if a different worker has SKIP_SPIDERFOOT=false in env.
+    skip_spiderfoot: bool | None = None
     keyword: str
     updated_at: datetime | None = None
     started_at: datetime | None = None
+    # Optional live preview while scan is running (SpiderFoot partial + any SERP fields already stored).
+    partial_result: dict[str, Any] | None = None
 
 
 class ScanResultsResponse(BaseModel):

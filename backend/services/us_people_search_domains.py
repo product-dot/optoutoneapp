@@ -6,13 +6,10 @@ These are commonly used in OSINT-style “where might my data appear?” workflo
 
 Execution note
 ---------------
-SpiderFoot’s `/startscan` takes one `scantarget` and a module list; it does not
-accept this domain list as a structured parameter. We emit `site:…` dorks in
-`build_inteltechniques_queries()`. To run those dorks against a **search engine**
-automatically, set **`BING_SEARCH_API_KEY`** on the API/Celery host so
-`services/serp_broker_search.py` can call Bing Web Search. See
-`docs/broker_search_engine_strategy.md`. SpiderFoot UI keys apply to SpiderFoot
-modules (`sfp_bingsearch`, etc.), which behave differently from our Bing SERP step.
+With **`SERP_US_BROKER_DOMAINS_ONLY=false`** (default), these domains are still included
+via `build_inteltechniques_queries()` together with pastebin, trello, and other
+IntelTechniques-style dorks. Set **`SERP_US_BROKER_DOMAINS_ONLY=true`** to restrict
+SERP to this list only. See `docs/broker_search_engine_strategy.md`.
 """
 
 from __future__ import annotations

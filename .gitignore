@@ -6,6 +6,7 @@ dashboard/.env.local
 
 # Python
 backend/.venv/
+backend/vendor/
 **/__pycache__/
 *.py[cod]
 *.egg-info/
@@ -21,3 +22,11 @@ dashboard/out/
 .idea/
 .vscode/
 dump.rdb
+
+# Local copies / legacy trees — not part of this app repo
+OG code/
+Opt-Out-One/
+optoutone copy/
+
+# Root-level npm (if present)
+node_modules/

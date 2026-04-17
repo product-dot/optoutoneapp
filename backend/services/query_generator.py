@@ -1,8 +1,10 @@
 """
 IntelTechniques-style open-web search query strings for PI discovery.
 
-SpiderFoot modules consume a single primary target; these strings are used for
-transparency, reporting, and optional future multi-scan expansion.
+`build_inteltechniques_queries()` is pure Python: pastebin/trello, filetypes, HIBP/social
+lines by keyword type, US broker `site:` lines, and Google/DDG URL templates. The Celery
+worker feeds the selected subset to Serper/CSE/Bing (see `tasks._queries_for_serp`).
+SpiderFoot does not generate these strings; it runs a separate OSINT scan when enabled.
 """
 
 from urllib.parse import quote_plus
@@ -57,6 +59,14 @@ def build_inteltechniques_queries(
         )
     elif keyword_type == KeywordType.name:
         queries.append(f'"{kw}"{loc_suffix} ("resume" OR "CV")')
+    elif keyword_type == KeywordType.address:
+        queries.extend(
+            [
+                f'"{kw}" (property OR assessor OR "public record")',
+                f'"{kw}" site:whitepages.com OR site:spokeo.com OR site:truepeoplesearch.com',
+                f'"{kw}" ("reverse address" OR "people search" OR directory)',
+            ]
+        )
 
     q_enc = quote_plus(f"{kw}{loc_suffix}")
     for tpl in BROKER_URL_TEMPLATES:

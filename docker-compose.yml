@@ -1,13 +1,48 @@
-# MongoDB + Redis + SpiderFoot for local PI SaaS development.
+# MongoDB + Redis + SpiderFoot + FastAPI + Celery.
+# IntelTechniques-style dorks come from Python (`query_generator.py`); Serper runs them.
+# SpiderFoot adds separate OSINT modules (HIBP, social, etc. via its API on :5001).
 #
-# SpiderFoot: the upstream project publishes a Dockerfile but not always a public image.
-# This file uses a community image for convenience; you can replace `image:` with a local
-# build from https://github.com/smicallef/spiderfoot if you prefer.
+# Full stack: docker compose up -d --build
+# Infra only (no SpiderFoot): docker compose up -d mongo redis
 #
-# Start: docker compose up -d
-# API expects: mongodb://localhost:27017, redis://localhost:6379/0, SpiderFoot at http://localhost:5001
+# Secrets and toggles: use `./backend/.env` and/or project `.env` (both loaded via `env_file` on api + celery).
+# JWT_SECRET (dashboard auth): set in `./backend/.env` only — do not duplicate under `api.environment` or it overrides env_file.
+# Do NOT set SKIP_SPIDERFOOT or SERPER_* in `environment:` with ${VAR:-default} — Compose substitutes VAR only
+# from the project `.env` / shell, not from `backend/.env`, and `environment` overrides `env_file`, which forced
+# SKIP_SPIDERFOOT=false when the flag lived only in `backend/.env`.
+#
+# API and Celery MUST share the same broker/backend URLs (single source of truth below). If they differ, scans
+# stay "Queued" forever because tasks are published to one Redis and consumed from another.
+
+x-app-env: &app_env
+  MONGODB_URI: mongodb://mongo:27017
+  MONGODB_DB: pi_saas_db
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/0
+  SPIDERFOOT_BASE_URL: http://spiderfoot:5001
+  SERP_US_BROKER_DOMAINS_ONLY: "false"
+  CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
 
 services:
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+      args:
+        BACKEND_URL: http://api:8000
+    container_name: pi_saas_dashboard
+    ports:
+      - "3000:3000"
+    environment:
+      # Use internal Docker DNS for backend communication.
+      BACKEND_URL: http://api:8000
+      NODE_ENV: production
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
+
   mongo:
     image: mongo:7
     container_name: pi_saas_mongo
@@ -16,6 +51,12 @@ services:
     volumes:
       - pi_saas_mongo_data:/data/db
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   redis:
     image: redis:7-alpine
@@ -23,6 +64,11 @@ services:
     ports:
       - "6379:6379"
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
   spiderfoot:
     image: joshuapfritz/spiderfoot:v4.0
@@ -31,6 +77,55 @@ services:
       - "5001:5001"
     volumes:
       - pi_saas_spiderfoot_data:/var/lib/spiderfoot
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pi_saas_api
+    ports:
+      # Published on host :8001 so local host-run uvicorn on :8000 does not conflict.
+      - "8001:8000"
+    env_file:
+      - path: .env
+        required: false
+      - path: ./backend/.env
+        required: false
+    # JWT_SECRET (PyJWT, /api/v1/auth/*): supplied by ./backend/.env via env_file above.
+    # Do not set JWT_SECRET under `environment:` here — it would override env_file. Use a strong secret in production.
+    environment:
+      <<: *app_env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      spiderfoot:
+        condition: service_started
+    restart: unless-stopped
+
+  celery_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pi_saas_celery
+    # solo: one task at a time; avoids prefork issues on Docker Desktop / ARM.
+    command: celery -A tasks worker --loglevel=info --pool=solo
+    env_file:
+      - path: .env
+        required: false
+      - path: ./backend/.env
+        required: false
+    environment:
+      <<: *app_env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      spiderfoot:
+        condition: service_started
     restart: unless-stopped
 
 volumes:

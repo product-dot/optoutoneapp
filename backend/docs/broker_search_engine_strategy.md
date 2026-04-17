@@ -1,44 +1,30 @@
 # Broker discovery via search engines (design)
 
-## Goal
+## Two separate pipelines
 
-Use **search engines** (Bing, Google, DuckDuckGo) to find **data-broker / people-search**
-pages that mention the target, instead of scraping brokers directly. Search engines often
-surface cached or indexed snippets and may avoid some origin protections.
+1. **IntelTechniques-style dorks (Python)** — `build_inteltechniques_queries()` in `query_generator.py` builds strings such as `site:pastebin.com`, filetype dorks, HIBP/social lines by `keyword_type`, US broker `site:` lines from `us_people_search_domains.py`, and Google/DuckDuckGo search URL templates. **SpiderFoot does not create these**; they are generated in code and stored on each scan.
 
-## What this repo does
+2. **SERP execution (Serper / Google CSE / Bing)** — The Celery worker passes a **subset** of those strings to the configured SERP API (`_queries_for_serp` in `tasks.py`). With **`SERP_US_BROKER_DOMAINS_ONLY=false`** (default), the full generated list is eligible (subject to `SERP_MAX_QUERIES` and `SERP_PRIORITIZE_US_BROKERS`). With **`SERP_US_BROKER_DOMAINS_ONLY=true`**, only the US broker `site:` lines run.
 
-1. **Query generator** (`services/query_generator.py`, `us_people_search_domains.py`)  
-   Emits dorks such as:  
-   `site:truepeoplesearch.com "John Doe" "Chicago"`
+3. **SpiderFoot OSINT (optional but default on)** — When **`SKIP_SPIDERFOOT=false`** (default), the worker also starts a **SpiderFoot** scan against the normalized target (`POST …/startscan` on `SPIDERFOOT_BASE_URL`, port **5001** by default). That is **additional** OSINT (modules like HIBP, Bing/Google inside SpiderFoot)—not a replacement for the Python dork strings. If SpiderFoot is unreachable and Serper keys exist, the worker can fall back to SERP-only (see `tasks.py`).
 
-2. **SpiderFoot** (optional OSINT)  
-   - Configure **API keys inside SpiderFoot** for modules you enable (e.g. Bing, Google Custom Search).  
-   - Default module list (override with `SPIDERFOOT_MODULE_LIST`) includes  
-     `sfp_bingsearch` and `sfp_googlesearch` for broad OSINT alongside other modules.
+## SERP provider priority
 
-3. **Important limitation (stock SpiderFoot)**  
-   Built-in `sfp_bingsearch` / `sfp_googlesearch` modules consume **`INTERNET_NAME`** events and
-   run queries like `site:{yourDomain}` for **domain footprinting**. They do **not** accept our
-   full multi-token `site:broker "name" "location"` strings as the scan seed. So they **do not**
-   automatically “run our dork list” end-to-end.
+1. **`SERPER_API_KEY`** — [Serper.dev](https://serper.dev/)  
+2. **`GOOGLE_CSE_API_KEY`** + **`GOOGLE_CSE_ID`**  
+3. **`BING_SEARCH_API_KEY`**
 
-4. **SERP enrichment in this backend (recommended for dorks)**  
-   Set **one** provider (first match wins):
-   - **`VALUESERP_API_KEY`** — [ValueSERP](https://www.valueserp.com/) Google results; no Google CSE signup. Optional **`VALUESERP_LOCATION`** (e.g. `United States`).  
-   - **`GOOGLE_CSE_API_KEY`** + **`GOOGLE_CSE_ID`** — Custom Search JSON API; CSE should search the **entire web** for `site:` dorks.  
-   - **`BING_SEARCH_API_KEY`** — Azure Bing Web Search v7.  
+## Environment summary
 
-   The Celery worker calls **`services/serp_broker_search.py`** to run up to **`SERP_MAX_QUERIES`**
-   of your generated queries (preferring `site:` lines) and merges result URLs into
-   `result.serp_broker_search`.
-
-## SpiderFoot UI checklist
-
-- Settings → Modules → enable **Bing** / **Google** and paste keys where required (SpiderFoot’s own modules).  
-- Keys for **our** SERP step are separate, on the FastAPI/Celery host: **`GOOGLE_CSE_*`** and/or **`BING_SEARCH_API_KEY`**.
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `SKIP_SPIDERFOOT` | `false` | Run SpiderFoot then SERP enrichment |
+| `SERP_US_BROKER_DOMAINS_ONLY` | `false` | SERP runs full IntelTechniques-style list (not US brokers only) |
+| `SERP_PRIORITIZE_US_BROKERS` | `true` | When not US-only, order US `site:` lines before other dorks |
 
 ## References
 
 - [Bing Web Search API](https://learn.microsoft.com/en-us/bing/search-apis/bing-web-search/overview)  
-- [Google Custom Search JSON API](https://developers.google.com/custom-search/v1/overview) (not wired in this worker yet; Bing only for automated dork runs)
+- [Google Custom Search JSON API](https://developers.google.com/custom-search/v1/overview)  
+- [Serper.dev](https://serper.dev/)  
+- [SpiderFoot](https://www.spiderfoot.net/)

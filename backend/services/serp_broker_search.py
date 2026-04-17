@@ -3,7 +3,7 @@ Run broker `site:` dorks through a SERP provider (not SpiderFoot).
 
 Supported providers (set one; first match wins in `tasks.py`):
 
-- **ValueSERP** (`VALUESERP_API_KEY`) — Google results via `q=…`; ideal for full
+- **Serper.dev** (`SERPER_API_KEY`) — Google results via POST JSON `q`; ideal for full
   dorks like `site:whitepages.com "Jane Doe" "Chicago"` without Google CSE setup.
 - **Google Custom Search** (`GOOGLE_CSE_API_KEY` + `GOOGLE_CSE_ID`)
 - **Bing Web Search** (`BING_SEARCH_API_KEY`)
@@ -20,7 +20,10 @@ import httpx
 
 BING_SEARCH_URL = "https://api.bing.microsoft.com/v7.0/search"
 GOOGLE_CSE_URL = "https://www.googleapis.com/customsearch/v1"
-VALUESERP_SEARCH_URL = "https://api.valueserp.com/search"
+SERPER_SEARCH_URL = "https://google.serper.dev/search"
+
+# Cap stored irrelevant hits in Mongo/API payloads (full count remains in relevance.dropped_irrelevant).
+MAX_HITS_IRRELEVANT_STORED = 250
 
 
 def serp_hit_matches_keyword(hit: dict[str, Any], keyword: str) -> bool:
@@ -43,21 +46,25 @@ def serp_hit_matches_keyword(hit: dict[str, Any], keyword: str) -> bool:
 def finalize_serp_hits(
     hits: list[dict[str, Any]],
     keyword: str | None,
-) -> tuple[list[dict[str, Any]], dict[str, int]]:
+) -> tuple[list[dict[str, Any]], dict[str, int], list[dict[str, Any]]]:
     """
     Drop irrelevant hits (keyword not reflected in title/snippet/URL), then dedupe by URL.
+    Also returns a capped list of irrelevant hits for UI (second tab).
     """
     kw = (keyword or "").strip()
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     dropped_dup = 0
     dropped_irrel = 0
+    irrelevant_sample: list[dict[str, Any]] = []
     for h in hits:
         url = h.get("url")
         if not url or not isinstance(url, str):
             continue
         if kw and not serp_hit_matches_keyword(h, kw):
             dropped_irrel += 1
+            if len(irrelevant_sample) < MAX_HITS_IRRELEVANT_STORED:
+                irrelevant_sample.append(h)
             continue
         if url in seen:
             dropped_dup += 1
@@ -69,7 +76,7 @@ def finalize_serp_hits(
         "dropped_duplicate": dropped_dup,
         "hits_kept": len(out),
     }
-    return out, meta
+    return out, meta, irrelevant_sample
 
 
 def bing_web_search(query: str, api_key: str, count: int = 10) -> dict[str, Any]:
@@ -125,27 +132,31 @@ def google_cse_search(query: str, api_key: str, cx: str, num: int = 10) -> dict[
     return {"hits": hits, "query": query}
 
 
-def valueserp_google_search(
+def serper_google_search(
     query: str,
     api_key: str,
     *,
     location: str | None = None,
 ) -> dict[str, Any]:
     """
-    One ValueSERP Google web search. Passes `q` verbatim (use for `site:` dorks).
-    See https://docs.trajectdata.com/valueserp/search-api/searches/google/search
+    One Serper.dev Google web search. POST JSON with `q` verbatim (use for `site:` dorks).
+    See https://serper.dev
     """
-    params: dict[str, Any] = {
-        "api_key": api_key,
+    payload: dict[str, Any] = {
         "q": query,
         "gl": "us",
         "hl": "en",
     }
     if location:
-        params["location"] = location
+        payload["location"] = location
+
+    headers = {
+        "X-API-KEY": api_key.strip(),
+        "Content-Type": "application/json",
+    }
 
     with httpx.Client(timeout=120.0) as client:
-        r = client.get(VALUESERP_SEARCH_URL, params=params)
+        r = client.post(SERPER_SEARCH_URL, headers=headers, json=payload)
 
     try:
         data = r.json()
@@ -153,14 +164,21 @@ def valueserp_google_search(
         return {"error": "json_parse", "detail": str(e), "http": r.status_code}
 
     if r.status_code != 200:
-        err = data.get("error") or data.get("message") or r.text[:400]
-        return {"error": f"valueserp_http_{r.status_code}", "detail": str(err)}
+        err = (
+            (data.get("message") if isinstance(data, dict) else None)
+            or (data.get("error") if isinstance(data, dict) else None)
+            or r.text[:400]
+        )
+        return {"error": f"serper_http_{r.status_code}", "detail": str(err)}
 
-    if isinstance(data.get("error"), str) and data["error"]:
-        return {"error": "valueserp_api", "detail": data["error"]}
+    if not isinstance(data, dict):
+        return {"error": "serper_api", "detail": "unexpected_response"}
 
     hits: list[dict[str, Any]] = []
-    for item in data.get("organic_results") or []:
+    organic = data.get("organic") or data.get("organic_results") or []
+    for item in organic:
+        if not isinstance(item, dict):
+            continue
         url = item.get("link") or item.get("url")
         hits.append(
             {
@@ -184,15 +202,15 @@ def _order_queries(
     return qlist
 
 
-def _run_valueserp_one(
+def _run_serper_one(
     q: str,
     api_key: str,
     location: str | None,
 ) -> tuple[str, dict[str, Any]]:
-    return q, valueserp_google_search(q, api_key, location=location)
+    return q, serper_google_search(q, api_key, location=location)
 
 
-def enrich_broker_queries_valueserp(
+def enrich_broker_queries_serper(
     generated_queries: list[str],
     api_key: str,
     *,
@@ -202,7 +220,7 @@ def enrich_broker_queries_valueserp(
     keyword: str | None = None,
     max_concurrency: int = 8,
 ) -> dict[str, Any]:
-    """Run broker dorks through ValueSERP (Google SERP); parallel HTTP; filter + dedupe hits."""
+    """Run broker dorks through Serper.dev (Google SERP); parallel HTTP; filter + dedupe hits."""
     ordered = _order_queries(generated_queries, prefer_site_prefix=prefer_site_prefix)
     queries_to_run = [q.strip() for q in ordered[:max_queries] if q.strip()]
     out_queries: list[str] = []
@@ -222,20 +240,21 @@ def enrich_broker_queries_valueserp(
                 all_hits.append({"source_query": q, **h})
 
     if len(queries_to_run) <= 1 or workers <= 1:
-        pairs = [_run_valueserp_one(q, api_key, location) for q in queries_to_run]
+        pairs = [_run_serper_one(q, api_key, location) for q in queries_to_run]
         collect_from_pairs(pairs)
     else:
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            pairs = list(ex.map(lambda q: _run_valueserp_one(q, api_key, location), queries_to_run))
+            pairs = list(ex.map(lambda q: _run_serper_one(q, api_key, location), queries_to_run))
         collect_from_pairs(pairs)
 
     hits_raw_count = len(all_hits)
-    hits_final, rel_meta = finalize_serp_hits(all_hits, keyword)
+    hits_final, rel_meta, hits_irrelevant = finalize_serp_hits(all_hits, keyword)
 
     return {
-        "engine": "valueserp_google",
+        "engine": "serper_google",
         "queries_run": out_queries,
         "hits": hits_final,
+        "hits_irrelevant": hits_irrelevant,
         "hits_raw_count": hits_raw_count,
         "relevance": rel_meta,
         "errors": errors,
@@ -290,12 +309,13 @@ def enrich_broker_queries_google(
         collect_from_pairs(pairs)
 
     hits_raw_count = len(all_hits)
-    hits_final, rel_meta = finalize_serp_hits(all_hits, keyword)
+    hits_final, rel_meta, hits_irrelevant = finalize_serp_hits(all_hits, keyword)
 
     return {
         "engine": "google_custom_search_api_v1",
         "queries_run": out_queries,
         "hits": hits_final,
+        "hits_irrelevant": hits_irrelevant,
         "hits_raw_count": hits_raw_count,
         "relevance": rel_meta,
         "errors": errors,
@@ -346,12 +366,13 @@ def enrich_broker_queries_bing(
         collect_from_pairs(pairs)
 
     hits_raw_count = len(all_hits)
-    hits_final, rel_meta = finalize_serp_hits(all_hits, keyword)
+    hits_final, rel_meta, hits_irrelevant = finalize_serp_hits(all_hits, keyword)
 
     return {
         "engine": "bing_web_search_v7",
         "queries_run": out_queries,
         "hits": hits_final,
+        "hits_irrelevant": hits_irrelevant,
         "hits_raw_count": hits_raw_count,
         "relevance": rel_meta,
         "errors": errors,

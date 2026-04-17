@@ -1,20 +1,23 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geologica, Lexend } from "next/font/google";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const lexend = Lexend({
   subsets: ["latin"],
+  variable: "--font-lexend",
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const geologica = Geologica({
   subsets: ["latin"],
+  variable: "--font-geologica",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "PI Exposure Scan",
-  description: "Basic tier PI removal SaaS dashboard",
+  title: "OptOutOne — Remove your data from brokers",
+  description:
+    "Landing, sign up, and privacy dashboard: scan where your information appears and start opt-out requests.",
 };
 
 export default function RootLayout({
@@ -23,12 +26,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
-        {children}
-      </body>
+    <html lang="en" className={`${lexend.variable} ${geologica.variable}`}>
+      <body className="font-sans antialiased bg-oo-canvas text-zinc-900">{children}</body>
     </html>
   );
 }

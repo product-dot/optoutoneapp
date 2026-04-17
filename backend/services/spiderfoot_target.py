@@ -42,4 +42,10 @@ def normalize_spiderfoot_scan_target(keyword: str, keyword_type: KeywordType) ->
         # Single token: must be quoted or SpiderFoot returns "Unrecognised target type"
         return f'"{inner}"'
 
+    if keyword_type == KeywordType.address:
+        inner = raw.strip('"').strip("'")
+        if not inner:
+            raise ValueError("Empty address")
+        return f'"{inner}"'
+
     return raw

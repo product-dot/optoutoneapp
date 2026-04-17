@@ -39,7 +39,7 @@ def module_list_for_keyword_type(keyword_type: str | None) -> str:
     kt = (keyword_type or "").lower().strip()
     if kt == "username":
         return f"{base},{USERNAME_MODULES}"
-    if kt == "name":
+    if kt in ("name", "address"):
         return f"{base},sfp_social,sfp_accounts,sfp_socialprofiles"
     return base
 
